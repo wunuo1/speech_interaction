@@ -1,0 +1,57 @@
+# Build trees, output and packaging
+/build*/
+/cmake-build-*/
+/dist/
+/bin/
+/out/
+/release/
+CMakeCache.txt
+CMakeFiles/
+compile_commands.json
+*.o
+*.a
+*.so
+*.so.*
+*.exe
+*.tar
+*.tar.*
+*.tgz
+*.zip
+*.part
+*.bundle
+# Vendor installations, models, runtime resources and downloads
+/asr_res
+/tts_res
+/lib/
+/res/
+/downloads/
+/models/
+*.onnx
+*.bin
+*.dat
+*.irf
+# Local settings, authentication, recordings and logs
+/config/*
+!/config/llm.example.json
+!/config/settings.example.json
+.env
+.env.*
+*.key
+*.pem
+device_license
+logs/
+*.log*
+*.pcm
+*.wav
+*.raw
+*.tmp
+*.bak
+# Editors and test caches
+.vscode/
+.idea/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+*~
+.DS_Store

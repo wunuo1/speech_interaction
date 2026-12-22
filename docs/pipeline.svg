@@ -1,0 +1,150 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1830" height="790" viewBox="0 0 1830 790"
+     font-family="'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Microsoft YaHei',sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#8a949e"/>
+    </marker>
+    <marker id="arrowDash" viewBox="0 0 10 10" refX="9.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 Z" fill="#9aa6b2"/>
+    </marker>
+  </defs>
+
+  <rect width="1830" height="790" fill="#ffffff"/>
+
+  <!-- ======== 主链箭头（语音 / 文本流） ======== -->
+  <g stroke="#8a949e" stroke-width="2.4" fill="none" marker-end="url(#arrow)">
+    <line x1="220" y1="232" x2="280" y2="232"/>
+    <line x1="580" y1="230" x2="640" y2="230"/>
+    <line x1="820" y1="232" x2="880" y2="232"/>
+    <line x1="1040" y1="232" x2="1100" y2="232"/>
+    <line x1="1290" y1="232" x2="1350" y2="232"/>
+    <line x1="1540" y1="232" x2="1600" y2="232"/>
+  </g>
+
+  <!-- ======== ① 采集输入 ======== -->
+  <g>
+    <rect x="65" y="95" width="130" height="30" rx="15" fill="#dcecf9" stroke="#b7d7ef"/>
+    <text x="130" y="116" font-size="14" fill="#25689b" text-anchor="middle">① 采集输入</text>
+    <rect x="40" y="180" width="180" height="104" rx="16" fill="#e9f3fb" stroke="#2e7fb8" stroke-width="2.5"/>
+    <text x="130" y="222" font-size="24" font-weight="600" fill="#1d5c8a" text-anchor="middle">麦克风阵列</text>
+    <text x="130" y="250" font-size="12.5" fill="#4c7ea4" text-anchor="middle">8 ch · 16 kHz</text>
+  </g>
+
+  <!-- ======== ② 音频前端 ======== -->
+  <g>
+    <rect x="365" y="95" width="130" height="30" rx="15" fill="#d5eeec" stroke="#a8dcd8"/>
+    <text x="430" y="116" font-size="14" fill="#0f6b67" text-anchor="middle">② 音频前端</text>
+    <rect x="280" y="155" width="300" height="150" rx="16" fill="#e5f3f2" stroke="#14807c" stroke-width="2.5"/>
+    <text x="430" y="187" font-size="24" font-weight="600" fill="#0f6b67" text-anchor="middle">VTN 音频前端</text>
+
+    <rect x="298" y="204" width="124" height="34" rx="10" fill="#ffffff" opacity="0.8" stroke="#8fcdc8"/>
+    <circle cx="313" cy="221" r="3.4" fill="#14807c"/>
+    <text x="324" y="226" font-size="14.5" fill="#155e5b">波束成形</text>
+
+    <rect x="438" y="204" width="124" height="34" rx="10" fill="#ffffff" opacity="0.8" stroke="#8fcdc8"/>
+    <circle cx="453" cy="221" r="3.4" fill="#14807c"/>
+    <text x="464" y="226" font-size="14.5" fill="#155e5b">AEC</text>
+
+    <rect x="298" y="246" width="124" height="34" rx="10" fill="#ffffff" opacity="0.8" stroke="#8fcdc8"/>
+    <circle cx="313" cy="263" r="3.4" fill="#14807c"/>
+    <text x="324" y="268" font-size="14.5" fill="#155e5b">降噪</text>
+
+    <rect x="438" y="246" width="124" height="34" rx="10" fill="#ffffff" opacity="0.8" stroke="#8fcdc8"/>
+    <circle cx="453" cy="263" r="3.4" fill="#14807c"/>
+    <text x="464" y="268" font-size="14.5" fill="#155e5b">DOA</text>
+  </g>
+
+  <!-- ======== ③ 断句 + 识别 ======== -->
+  <g>
+    <rect x="760" y="95" width="160" height="30" rx="15" fill="#fae3c8" stroke="#f0c894"/>
+    <text x="840" y="116" font-size="14" fill="#a35c12" text-anchor="middle">③ 断句 + 识别</text>
+
+    <rect x="640" y="180" width="180" height="104" rx="16" fill="#fdf2e3" stroke="#c1741c" stroke-width="2.5"/>
+    <text x="730" y="226" font-size="18" font-weight="600" fill="#9c5a11" text-anchor="middle">能量 VAD 断句</text>
+    <text x="730" y="252" font-size="12" fill="#b07a37" text-anchor="middle">自适应底噪 + 停顿</text>
+
+    <rect x="880" y="180" width="160" height="104" rx="16" fill="#fdf2e3" stroke="#c1741c" stroke-width="2.5"/>
+    <text x="960" y="238" font-size="24" font-weight="600" fill="#9c5a11" text-anchor="middle">离线 ASR</text>
+  </g>
+
+  <!-- ======== ④ 语义理解 ======== -->
+  <g>
+    <rect x="1120" y="95" width="150" height="30" rx="15" fill="#e7dbfa" stroke="#cbb0f2"/>
+    <text x="1195" y="116" font-size="14" fill="#5c33a8" text-anchor="middle">④ 语义理解</text>
+    <rect x="1100" y="180" width="190" height="104" rx="16" fill="#f1eafd" stroke="#7645d4" stroke-width="2.5"/>
+    <text x="1195" y="222" font-size="24" font-weight="600" fill="#5c33a8" text-anchor="middle">大模型</text>
+    <text x="1195" y="250" font-size="12.5" fill="#7f5ac8" text-anchor="middle">（网络）· 流式返回</text>
+  </g>
+
+  <!-- ======== ⑤ 语音合成 / 输出 ======== -->
+  <g>
+    <rect x="1375" y="95" width="140" height="30" rx="15" fill="#d6efe0" stroke="#a9dcc1"/>
+    <text x="1445" y="116" font-size="14" fill="#166b45" text-anchor="middle">⑤ 语音合成</text>
+
+    <rect x="1635" y="95" width="100" height="30" rx="15" fill="#d6efe0" stroke="#a9dcc1"/>
+    <text x="1685" y="116" font-size="14" fill="#166b45" text-anchor="middle">语音输出</text>
+
+    <rect x="1350" y="180" width="190" height="104" rx="16" fill="#e7f5ec" stroke="#1e7a4f" stroke-width="2.5"/>
+    <text x="1445" y="222" font-size="22" font-weight="600" fill="#166b45" text-anchor="middle">离线 TTS</text>
+    <text x="1445" y="250" font-size="12" fill="#3d8d64" text-anchor="middle">分句合成 · 边合成边播</text>
+
+    <rect x="1600" y="180" width="170" height="104" rx="16" fill="#e7f5ec" stroke="#1e7a4f" stroke-width="2.5"/>
+    <text x="1685" y="222" font-size="22" font-weight="600" fill="#166b45" text-anchor="middle">扬声器</text>
+    <text x="1685" y="250" font-size="12.5" fill="#3d8d64" text-anchor="middle">ALSA 播放</text>
+  </g>
+
+  <!-- ======== 唤醒分支 ======== -->
+  <g>
+    <line x1="430" y1="305" x2="430" y2="380" stroke="#8a949e" stroke-width="2.4" marker-end="url(#arrow)"/>
+    <rect x="440" y="330" width="90" height="24" rx="12" fill="#d5eeec" stroke="#a8dcd8"/>
+    <text x="485" y="347" font-size="12.5" fill="#0f6b67" text-anchor="middle">唤醒分支</text>
+
+    <rect x="280" y="380" width="300" height="130" rx="16" fill="#f1eafd" stroke="#7645d4" stroke-width="2.5"/>
+    <text x="430" y="414" font-size="19" font-weight="600" fill="#5c33a8" text-anchor="middle">唤醒词 / 命令词</text>
+    <text x="430" y="444" font-size="12.5" fill="#7f5ac8" text-anchor="middle">命中 → 续期对话窗口（默认 10 s）</text>
+    <text x="430" y="470" font-size="12.5" fill="#7f5ac8" text-anchor="middle">命令词命中：只提示，不进大模型</text>
+  </g>
+
+  <!-- ======== 事件总线 ======== -->
+  <g>
+    <g stroke="#8a949e" stroke-width="2.2" fill="none" marker-end="url(#arrow)">
+      <line x1="730" y1="284" x2="730" y2="380"/>
+      <line x1="960" y1="284" x2="960" y2="380"/>
+      <line x1="1195" y1="284" x2="1195" y2="380"/>
+      <line x1="1445" y1="284" x2="1445" y2="380"/>
+    </g>
+    <!-- 前端事件（DOA / VAD）绕到总线左侧 -->
+    <polyline points="580,270 610,270 610,410" fill="none" stroke="#8a949e" stroke-width="2.2"/>
+    <line x1="610" y1="410" x2="640" y2="410" stroke="#8a949e" stroke-width="2.2" marker-end="url(#arrow)"/>
+    <!-- 唤醒 / 命令词事件 -->
+    <line x1="580" y1="430" x2="640" y2="430" stroke="#8a949e" stroke-width="2.2" marker-end="url(#arrow)"/>
+    <rect x="640" y="380" width="920" height="60" rx="14" fill="#eff3f6" stroke="#5b6b7a" stroke-width="2"/>
+    <text x="1100" y="416" font-size="14" fill="#4a5966" text-anchor="middle">事件总线（SSE）· 识别文本 / 三段耗时 / 声源角度 / 唤醒事件 / 状态</text>
+  </g>
+
+  <!-- ======== 内置网页 ======== -->
+  <g>
+    <line x1="965" y1="440" x2="965" y2="520" stroke="#8a949e" stroke-width="2.4"
+          marker-end="url(#arrow)" marker-start="url(#arrow)"/>
+    <rect x="740" y="520" width="450" height="130" rx="16" fill="#fdeef1" stroke="#c4485f" stroke-width="2.5"/>
+    <text x="965" y="560" font-size="24" font-weight="600" fill="#a13649" text-anchor="middle">内置网页</text>
+    <text x="965" y="592" font-size="14" fill="#c26073" text-anchor="middle">对话 · 声源罗盘 · 音量 · 设置</text>
+    <text x="965" y="620" font-size="12.5" fill="#c26073" text-anchor="middle">实时显示；也能打断 / 打字提问 / 改设置</text>
+  </g>
+
+  <!-- ======== AEC 回采参考 ======== -->
+  <g>
+    <path d="M 1685 284 V 700 H 130 V 288" fill="none" stroke="#9aa6b2" stroke-width="2"
+          stroke-dasharray="7 6" marker-end="url(#arrowDash)"/>
+    <rect x="735" y="674" width="250" height="26" rx="13" fill="#ffffff" stroke="none"/>
+    <text x="860" y="692" font-size="13" fill="#6b7885" text-anchor="middle">回采参考 ch6 / ch7（8 通道采集）</text>
+  </g>
+
+  <!-- ======== 图例 ======== -->
+  <g font-size="13" fill="#8a949e">
+    <line x1="40" y1="775" x2="76" y2="775" stroke="#8a949e" stroke-width="2.2" marker-end="url(#arrow)"/>
+    <text x="86" y="780">语音 / 文本流</text>
+    <line x1="200" y1="775" x2="236" y2="775" stroke="#9aa6b2" stroke-width="2" stroke-dasharray="7 6" marker-end="url(#arrowDash)"/>
+    <text x="246" y="780">AEC 回采参考</text>
+  </g>
+</svg>

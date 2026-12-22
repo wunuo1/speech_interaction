@@ -1,0 +1,11 @@
+{
+  "api_key": "",
+  "base_url": "https://ai-api.d-robotics.cc/v1",
+  "connect_timeout_ms": 8000,
+  "history_turns": 4,
+  "max_tokens": 300,
+  "model": "deepseek-flash",
+  "system_prompt": "你是一台 RDK 语音交互机器人的助手，名字叫“小地瓜”。回答要口语化、简短（一般不超过三句），适合直接朗读出来；不要使用 Markdown、表格、代码块或表情符号；遇到不确定的事就直说。",
+  "temperature": 0.6,
+  "timeout_ms": 120000
+}

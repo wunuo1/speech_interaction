@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0a1015">
+<title>小地瓜 · 语音对话助手</title>
+<link rel="stylesheet" href="/style.css?v=12">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo">◉</span>
+    <div class="brand-txt">
+      <h1>小地瓜</h1>
+      <p>RDK 语音对话助手</p>
+    </div>
+  </div>
+
+  <div class="chips">
+    <span class="chip" id="chipMic"><i class="chipdot"></i><b>--</b></span>
+    <span class="chip" id="chipAsr"><i class="chipdot"></i>ASR</span>
+    <span class="chip" id="chipTts"><i class="chipdot"></i>TTS</span>
+    <span class="chip" id="chipModel">deepseek-flash</span>
+  </div>
+
+  <div class="hud">
+    <span class="up" id="upTxt">--</span>
+    <span class="conn" id="connChip"><i class="dot"></i><b>连接中</b></span>
+    <button class="ghost small settings-btn" id="btnSettings" title="设置">⚙</button>
+  </div>
+</header>
+
+<main class="layout">
+  <!-- 左：麦克风阵列 / VAD / 识别 -->
+  <aside class="col left">
+    <section class="card mic-card">
+      <div class="card-head">
+        <span class="card-title">声源定位</span>
+        <span class="pill" id="micType">--</span>
+      </div>
+      <p class="doa-hint dim" id="doaHint"
+         title="普通对话、闲聊都不会刷新角度：只有说到唤醒词「土豆土豆」或命中命令词时，才会重新定位声源并更新这个角度。">
+        仅唤醒词 / 命令词命中时更新角度
+      </p>
+      <div class="stage">
+        <svg id="stage" viewBox="0 0 600 600" preserveAspectRatio="xMidYMid meet"></svg>
+        <div class="angle-badge">
+          <b id="angleVal">--</b><small>°</small>
+          <span>声源角度</span>
+        </div>
+        <div class="viewhint"><span class="up-arrow">↑</span>俯视 · MIC 面朝上</div>
+      </div>
+      <div class="stage-foot">
+        <button class="ghost small" id="rotBtn" title="逆时针旋转 90°（快捷键 R）">↺ 旋转 90°</button>
+        <span class="dim" id="rotHint"></span>
+        <span class="grow"></span>
+        <span class="dim" id="ttpHint">DOA 唤醒更新</span>
+      </div>
+
+      <div class="vadline">
+        <span class="vadbig" id="vadBig"><i></i>VAD</span>
+        <span class="dim" id="vadState">等待人声</span>
+      </div>
+      <div class="meterrow" title="降噪后（识别音频）的实时电平">
+        <span class="dim">音量</span>
+        <div class="meter"><i id="meterFill"></i><b class="gate hidden" id="lvGate"></b></div>
+        <span class="dim mono" id="meterDb">--</span>
+      </div>
+    </section>
+
+    <section class="card asr-card">
+      <div class="card-head">
+        <span class="card-title">实时识别</span>
+        <span class="pill dim" id="asrEngine">免唤醒</span>
+      </div>
+      <div class="asr-live dim" id="asrLive">直接说话即可，不用唤醒词</div>
+      <div class="asr-hint dim" id="asrHint">说完停顿约 0.5 秒判成一句</div>
+      <div class="asr-hint dim" id="asrMeter" title="ASR 实际吃到的音频电平 / 自适应底噪。信号长期低于 -90 dB 说明没声音喂进去（麦克风、AEC 或音源选错）">信号 -- dB · 底噪 -- dB</div>
+    </section>
+
+    <section class="card cmd-card">
+      <div class="card-head">
+        <span class="card-title">唤醒词 / 命令词</span>
+        <span class="pill" id="cmdCount">--</span>
+      </div>
+      <div class="chipgroup">
+        <span class="grouplabel">唤醒词</span>
+        <div class="cmdchips" id="wakeChips"></div>
+      </div>
+      <div class="chipgroup">
+        <span class="grouplabel">命令词</span>
+        <div class="cmdchips" id="cmdChips"><span class="dim">加载中…</span></div>
+        <div class="cmdfile dim" id="cmdPath">
+          增加命令词：<code>res/cmd_word/cmd_word.json</code>（改完重启程序生效）
+        </div>
+      </div>
+      <p class="asr-hint dim" id="cmdHint">说这些词会直接当命令，不送大模型。</p>
+    </section>
+  </aside>
+
+  <!-- 中：对话 -->
+  <section class="col chat-col">
+    <div class="chat-head">
+      <div class="statusline">
+        <span class="statedot" id="stateDot"></span>
+        <b id="stateTxt">聆听中</b>
+        <span class="dim" id="stateHint">直接说话，停顿 0.5 秒自动发送</span>
+      </div>
+      <div class="chat-actions">
+        <button class="danger small" id="btnInterrupt">■ 打断</button>
+        <button class="ghost small" id="btnClear">清空对话</button>
+      </div>
+    </div>
+
+    <div class="msgs" id="msgs">
+      <div class="welcome" id="welcome">
+        <div class="welcome-orb">◉</div>
+        <h2>你好，我是小地瓜</h2>
+        <p>对着麦克风说一句话，我会用 <b>deepseek-flash</b> 回答并读出来。</p>
+        <div class="welcome-tips">
+          <span>🎙 免唤醒识别</span>
+          <span>📍 声源定位</span>
+          <span>🔊 可调音量</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="typing hidden" id="typing"><i></i><i></i><i></i><span>小地瓜正在思考…</span></div>
+
+    <form class="composer" id="composer" autocomplete="off">
+      <textarea id="input" rows="1" placeholder="也可以直接打字…（Enter 发送 / Shift+Enter 换行）"></textarea>
+      <button class="primary" id="btnSend" type="submit">发送</button>
+    </form>
+  </section>
+
+  <!-- 右：设置 -->
+  <aside class="col right">
+    <section class="card">
+      <div class="card-head">
+        <span class="card-title">语音合成</span>
+        <span class="pill" id="ttsPill">--</span>
+      </div>
+
+      <label class="field">
+        <span>音色</span>
+        <select id="voice"></select>
+      </label>
+
+      <label class="field row">
+        <span>语速 <b id="speedVal">75</b></span>
+        <input type="range" id="speed" min="0" max="100" step="1" value="75">
+      </label>
+      <label class="field row">
+        <span>音调 <b id="pitchVal">80</b></span>
+        <input type="range" id="pitch" min="0" max="100" step="1" value="80">
+      </label>
+      <label class="field row">
+        <span>软件音量 <b id="volumeVal">90</b></span>
+        <input type="range" id="volume" min="0" max="100" step="1" value="90">
+      </label>
+      <label class="field row">
+        <span>硬件音量（DAC）<b id="dacVal">--</b></span>
+        <input type="range" id="dacVolume" min="0" max="255" step="1" value="152">
+      </label>
+      <div class="dacrow">
+        <span class="dim" id="dacDb">--</span>
+        <span class="grow"></span>
+        <button class="ghost tiny" id="btnDac0">0 dB</button>
+        <button class="ghost tiny" id="btnPreview">试听</button>
+      </div>
+
+      <label class="toggle">
+        <input type="checkbox" id="autoSpeak" checked>
+        <span class="switch"></span>
+        <span>自动朗读回复</span>
+      </label>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <span class="card-title">对话</span>
+        <span class="pill" id="wakePill">免唤醒</span>
+      </div>
+      <label class="field">
+        <span>唤醒词 <em class="dim" id="wakeWordNote">（固定「土豆土豆」，出厂资源）</em></span>
+        <input type="text" id="wakeWord" value="土豆土豆" readonly>
+      </label>
+      <div class="field row" title="断句方式由后端启动参数决定，此处仅展示">
+        <span>断句模式 <b id="endpointModeVal">--</b></span>
+      </div>
+      <label class="field row">
+        <span>停顿判定 <b id="silenceVal">500 ms</b></span>
+        <input type="range" id="silenceMs" min="200" max="2000" step="50" value="500">
+      </label>
+      <label class="field row hidden" id="energyField">
+        <span>断句能量 <b id="energyVal">9.0 dB</b></span>
+        <input type="range" id="energyDb" min="3" max="20" step="0.5" value="9">
+      </label>
+      <p class="asr-hint dim hidden" id="energyHint">能量模式：识别音频电平高于「底噪 + 断句能量」时判为说话，低于门限并持续停顿即断句。</p>
+      <label class="toggle">
+        <input type="checkbox" id="wakeGate">
+        <span class="switch"></span>
+        <span>唤醒词触发对话</span>
+      </label>
+      <p class="asr-hint dim" id="wakeHint">开启后先说「土豆土豆」；唤醒后 10 秒内可直接连续对话，回答期间自动闭麦。</p>
+      <label class="toggle">
+        <input type="checkbox" id="bargeIn" checked>
+        <span class="switch"></span>
+        <span>唤醒词打断</span>
+      </label>
+      <p class="asr-hint dim" id="bargeHint">
+        朗读过程中喊「土豆土豆」会立刻停止朗读；普通说话、噪声、咳嗽都不会打断。
+      </p>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <span class="card-title">大模型</span>
+        <span class="pill ok" id="modelPill">deepseek-flash</span>
+      </div>
+      <label class="field">
+        <span>接口地址 <em class="dim">（OpenAI 兼容，带 /v1）</em></span>
+        <input type="text" id="llmBase" placeholder="https://ai-api.d-robotics.cc/v1" spellcheck="false">
+      </label>
+      <label class="field">
+        <span>模型名</span>
+        <input type="text" id="llmModel" placeholder="deepseek-flash" spellcheck="false">
+      </label>
+      <label class="field">
+        <span>API Key <em class="dim" id="keyNote">（已保存，留空不改）</em></span>
+        <input type="password" id="llmKey" placeholder="sk-..." autocomplete="off" spellcheck="false">
+      </label>
+      <label class="field">
+        <span>系统提示词</span>
+        <textarea id="sysPrompt" rows="2" maxlength="2000"></textarea>
+      </label>
+      <div class="dacrow">
+        <span class="dim" id="tokensHint">—</span>
+        <span class="grow"></span>
+        <button class="ghost tiny" id="btnTestModel">测试连接</button>
+        <button class="ghost tiny" id="btnSaveModel">保存模型设置</button>
+      </div>
+      <p class="asr-hint dim" id="llmTestHint">「测试连接」会按上面填的地址 / 模型 / Key 发一次最小请求，不用先保存。</p>
+    </section>
+
+    <section class="card stats stats-card">
+      <div class="stat"><b id="statUser">0</b><span>提问</span></div>
+      <div class="stat"><b id="statReply">0</b><span>回复</span></div>
+      <div class="stat"><b id="statErr">0</b><span>错误</span></div>
+      <div class="stat"><b id="statLat">--</b><span>首字/总耗时</span></div>
+    </section>
+  </aside>
+</main>
+
+<div class="drawer-mask" id="drawerMask"></div>
+<div class="toast hidden" id="toast"></div>
+<script>
+window.addEventListener("error", function (e) {
+  var d = document.createElement("div");
+  d.style.cssText = "position:fixed;z-index:99;left:10px;bottom:10px;background:#4c1d1d;color:#fff;padding:8px 10px;border-radius:8px;font:12px/1.5 monospace;max-width:82vw;white-space:pre-wrap";
+  d.textContent = "JS错误: " + (e.message || e.error) + " @" + (e.filename || "") + ":" + (e.lineno || "");
+  document.body.appendChild(d);
+});
+</script>
+<!--BOOT-->
+<script src="/app.js?v=13"></script>
+</body>
+</html>
