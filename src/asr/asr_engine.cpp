@@ -303,7 +303,7 @@ void AsrEngine::ProcessFrame(const int16_t* frame, size_t count) {
   // 事件模式不依赖 REC 的能量或底噪，不再做第二次开口判断。
   if (vad_endpoint_.load()) {
     if (vad_state_ == VadState::kIdle) {
-      const int frames = std::max(wake_preroll_ms_ > 0 ? 600 : 0, cfg_.preroll_ms) / kFrameMs;
+      const int frames = std::max(wake_preroll_ms_ > 0 ? 1000 : 0, cfg_.preroll_ms) / kFrameMs;
       if (wake_preroll_ms_ > 0) wake_preroll_ms_ -= kFrameMs;
       if (frames) {
         preroll_.emplace_back(frame, frame + count);

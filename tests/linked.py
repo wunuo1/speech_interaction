@@ -1,0 +1,98 @@
+"""板端合成回放。只用虚拟 PCM、隔离配置与本机模拟 LLM，不调用真实问答。"""
+import http.server, json, os, shutil, signal, socket, subprocess as sp, tempfile, threading, time, wave
+from pathlib import Path
+from urllib.request import urlopen
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+class Reply(http.server.BaseHTTPRequestHandler):
+    calls = 0
+    def do_POST(self):
+        self.rfile.read(int(self.headers['Content-Length']))
+        Reply.calls += 1
+
+        try:
+            self.send_response(200); self.send_header('Content-Type','text/event-stream'); self.end_headers()
+            self.wfile.write('data: {"choices":[{"delta":{"content":"模拟回答成功。"}}]}\n\ndata: [DONE]\n\n'.encode())
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # 打断时客户端主动关闭旧的 SSE 连接
+
+def test(tmp, llm):
+    for folder in ['scripts','web','res','lib','bin']:
+        shutil.copytree(ROOT/folder,tmp/folder,symlinks=True)
+    (tmp/'build').mkdir()
+    for f in (ROOT/'build').glob('libspeech_agent_all.so*'):
+        shutil.copy2(f,tmp/'build'/f.name,follow_symlinks=False)
+    shutil.copy2(ROOT/'build/speech_chat_demo',tmp/'build')
+    for name in ['asr_res','tts_res']:
+        (tmp/name).symlink_to((ROOT/name).resolve())
+    (tmp/'config').mkdir()
+    (tmp/'config/llm.json').write_text(json.dumps(dict(api_key='local-test-only',base_url=f'http://127.0.0.1:{llm.server_port}/v1')))
+    (tmp/'config/settings.json').write_text(json.dumps(dict(speed=73,pitch=74,volume=47,voice='x3_yifei',asr_silence_ms=250,wake_gate=False)))
+    env=os.environ.copy(); env.pop('DEEPSEEK_API_KEY',None)
+    env['NO_PROXY']=env['no_proxy']='127.0.0.1'
+    fifo=tmp/'audio'; os.mkfifo(fifo)
+    conf=tmp/'alsa.conf'; conf.write_text('''</usr/share/alsa/alsa.conf>
+pcm.sim { type file slave.pcm "null" file "/dev/null" infile "%s" format "raw" }\n''' % fifo)
+    env['ALSA_CONFIG_PATH']=str(conf)
+    log=open(tmp/'test.log','w')
+    def synth(text):
+        f=tmp/'sample.wav'
+        sp.run(['bash','scripts/run.sh','--say',text,'--say-out',str(f),'--tts-voice','x3_yifei'],cwd=tmp,env=env,check=True,timeout=35,stdout=log,stderr=log)
+        with wave.open(str(f)) as w:
+            assert (w.getnchannels(),w.getframerate(),w.getsampwidth())==(1,16000,2)
+            return np.frombuffer(w.readframes(w.getnframes()),'<i2')
+    z=lambda sec:np.zeros(int(16000*sec))
+    questions=['','你叫什么名字','现在几点了','你是谁','介绍一下深圳','今天天气怎么样','','你叫什么名字','给我讲个故事','你是谁','现在几点了','']
+    samples={q:synth('土豆土豆'+q) for q in dict.fromkeys(questions)}
+    x=np.concatenate([z(3)]+[part for q in questions for part in (samples[q],z(7 if q else 4))])
+    y=np.zeros((len(x),8),dtype='<i2')
+    y[:,:4]=np.clip(x[:,None]*.6+np.random.default_rng(33).normal(0,10,(len(x),4)),-32768,32767)
+    audio=y.tobytes()
+    with socket.socket() as s:
+        s.bind(('127.0.0.1',0)); port=s.getsockname()[1]
+    url=f'http://127.0.0.1:{port}'
+    def state(): return json.load(urlopen(url+'/api/state',timeout=2))
+    fd=os.open(fifo,os.O_RDWR|os.O_NONBLOCK)
+    p=sp.Popen(['stdbuf','-oL','-eL','bash','scripts/run.sh','--mic','sim','--mic-type','4mic','--asr-source','engine','--vad-endpoint','--wake-word','tdtd','--asr-silence','250','--wake-gate','0','--no-tts','--web-addr','127.0.0.1','--web-port',str(port),'--duration','240'],cwd=tmp,env=env,stdout=log,stderr=log)
+    try:
+        ready=False; start=time.monotonic(); off=0
+        while time.monotonic()-start<225 and off<len(audio) and p.poll() is None:
+            if not ready:
+                try: ready=state()['asr_ready']
+                except OSError: pass
+            try: n=os.write(fd,audio[off:off+16384] if ready else bytes(16384))
+            except BlockingIOError: time.sleep(.01);continue
+            if ready: off+=n
+            time.sleep(n/256000)
+        assert ready and off==len(audio)
+        assert urlopen(url+'/healthz',timeout=2).read().strip()==b'ok'
+        with urlopen(url+'/api/events',timeout=3) as r:
+            hello=next(json.loads(line[6:]) for line in r if line.startswith(b'data: '))
+            assert hello['kind']=='hello' and hello['endpoint_mode']=='vad'
+        d=state(); users=[e['text'] for e in d['conversation'] if e['role']=='user']
+        hits=(tmp/'test.log').read_text(errors='replace').count('WAKE  土豆土豆')
+        print([l for l in (tmp/'test.log').read_text(errors='replace').splitlines() if 'wake cut:' in l or 'BARGE ' in l or 'DROP  ' in l]);print('WAKE',hits,'USER',users,'MOCK',Reply.calls,'replies',d['stats']['replies'])
+        import re
+        for l in (tmp/'test.log').read_text(errors='replace').splitlines():
+            if 'DROP  ' in l: print(l)
+        expected=[q for q in questions if q]
+        assert d['stats']['replies']==len(expected)
+        assert hits==len(questions) and [re.sub(r'[，。！？、,.?! ]','',v) for v in users]==expected and Reply.calls==len(expected)
+    finally:
+        p.send_signal(signal.SIGINT); os.close(fd)
+        try:p.wait(9)
+        except sp.TimeoutExpired:p.kill();p.wait()
+        log.close()
+        if p.returncode or not ready: print('process',p.returncode)
+    assert p.returncode==0
+if __name__=='__main__':
+    with tempfile.TemporaryDirectory(prefix='si-test-') as work, http.server.ThreadingHTTPServer(('127.0.0.1',0),Reply) as server:
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        try: test(Path(work),server)
+        except Exception:
+            log=Path(work)/'test.log'
+            if log.exists():
+                print('\n'.join(s for s in log.read_text(errors='replace').splitlines() if any(x in s for x in ['WAKE  ','USER  ','[ASR]','ERROR ','失败','[exit]','vad begin','vad speech finish']))[-2600:])
+            raise
+        finally: server.shutdown()

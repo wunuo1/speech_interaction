@@ -1009,14 +1009,20 @@ int main(int argc, char** argv) {
   std::vector<uint8_t> thinking_tail;  // wake_feed_mu
   int64_t last_speaking_ns = 0;
   int64_t rec_clock_ms = 0;
-  bool rec_continuous = true;  // REC 中断后累计采样数不再代表 VTN 时钟，禁止回补。
+  // 断流后清空旧窗口，不重写累计 REC 时钟。只允许本段连续采满 480 ms
+  // 且绝对时钟仍与 VTN 端点吻合的音频参与回补。
+  size_t clean_rec_bytes = 0;
+  bool rec_continuous = false;
   int64_t wake_resume_ns = 0;  // 由 vad_start_mu 保护
+  // 已切出唤醒后 REC 时按实际采样量确认接续，不依赖回调调度延迟。
+  int wake_rec_ms = -1;  // 由 vad_start_mu 保护，-1 表示没有可信切点
   std::mutex vad_start_mu;
   bool vad_start_pending = false;
   bool vad_resume_after_mute = false;  // 仅静音保护内开始、结束后仍在说的语段
   auto block_vad = [&]() {
     std::lock_guard<std::mutex> lk(vad_start_mu);
     rec_tail.clear();
+    wake_rec_ms = -1;
     vad_start_pending = false;
     if (cmd_hold.load() || dialogue.Busy() || dialogue.Speaking()) vad_resume_after_mute = false;
     if (vad_endpoint && vad_input_open.exchange(false)) asr.ClearVadInput();
@@ -1026,7 +1032,15 @@ int main(int argc, char** argv) {
     if (rec) {
       const auto now = NowNs();
       const auto prev = last_engine_audio_ns.exchange(now);
-      if ((prev && now - prev > 400000000LL) || !aec_frame) rec_continuous = false;
+      if ((prev && now - prev > 400000000LL) || !aec_frame) {
+        clean_rec_bytes = 0;
+        thinking_tail.clear();
+        std::lock_guard<std::mutex> lk(vad_start_mu);
+        rec_tail.clear();
+        wake_rec_ms = -1;
+      }
+      if (aec_frame) clean_rec_bytes = std::min<size_t>(480 * 32, clean_rec_bytes + bytes);
+      rec_continuous = clean_rec_bytes >= 480 * 32;
       rec_clock_ms = (engine_audio_bytes.fetch_add(bytes) + bytes) / 32;
     }
     if (!asr.inited() || g_stop.load()) return;
@@ -1123,7 +1137,8 @@ int main(int argc, char** argv) {
     }
     if (vad_endpoint) {
       std::lock_guard<std::mutex> lk(vad_start_mu);
-      if (rec_continuous && rec && aec_frame && !st.wake_gate) {
+      if (rec && aec_frame && !st.wake_gate) {
+        if (wake_rec_ms >= 0) wake_rec_ms = std::min(1000, wake_rec_ms + int(bytes / 32));
         constexpr size_t cap = 480 * 32;
         rec_tail.insert(rec_tail.end(), data, data + bytes);
         if (rec_tail.size() > cap) rec_tail.erase(rec_tail.begin(), rec_tail.end() - cap);
@@ -1345,6 +1360,7 @@ int main(int argc, char** argv) {
           vad_start_pending = false;
           vad_resume_after_mute = false;
           wake_resume_ns = 0;
+          wake_rec_ms = -1;
           if (cmd_hold.load()) reason = "命令词保护";
           else if (dialogue.Busy() || dialogue.Speaking()) reason = "正在回答或播报";
           else if (store.Get().wake_gate && now >= wake_until_ns.load()) reason = "未唤醒（免唤醒请用 --wake-gate 0）";
@@ -1365,10 +1381,12 @@ int main(int argc, char** argv) {
       case ET::kVadMid:
         if (vad_endpoint && ev.text != "pause") {
           std::lock_guard<std::mutex> lk(vad_start_mu);
-          if (vad_resume_after_mute && NowNs() >= wake_resume_ns && vad_input_open.load() && NowNs() >= asr_mute_until_ns.load() &&
+          const bool confirmed = wake_rec_ms >= 0 ? wake_rec_ms >= 160 : NowNs() >= wake_resume_ns;
+          if (vad_resume_after_mute && confirmed && vad_input_open.load() && NowNs() >= asr_mute_until_ns.load() &&
               !cmd_hold.load() && !dialogue.Busy() && !dialogue.Speaking() &&
               (!store.Get().wake_gate || NowNs() < wake_until_ns.load())) {
             vad_resume_after_mute = false;
+            wake_rec_ms = -1;
             if (!quiet) std::fprintf(stderr, "[ASR] 静音保护结束，VAD 仍有人声，接续本句\n");
             asr.OnVadBegin();
           }
@@ -1382,6 +1400,7 @@ int main(int argc, char** argv) {
           vad_start_pending = false;
           vad_resume_after_mute = false;
           wake_resume_ns = 0;
+          wake_rec_ms = -1;
           asr.OnVadEnd();
         }
         web.PublishVad(false);
@@ -1413,11 +1432,11 @@ int main(int argc, char** argv) {
           thinking_tail.clear();
           const bool aligned = rec_continuous && vad_resume_after_mute && asr.inited() && !store.Get().wake_gate &&
               !cmd_hold.load() && (thinking_only || !gated(true)) && NowNs() >= asr_mute_until_ns.load() &&
-              NowNs() - last_engine_audio_ns.load() < 160000000LL && lag >= 80 && lag <= 320 &&
+              NowNs() - last_engine_audio_ns.load() < 320000000LL && lag >= 80 && lag <= 320 &&
               rec_tail.size() >= static_cast<size_t>(lag * 32);
           if (aligned) {
             // 只补静音作为解码器左上下文；不向前跨过唤醒结束点取真实声音。
-            static const uint8_t silence[80 * 32] = {};
+            static const uint8_t silence[200 * 32] = {};
             asr.FeedAudio(silence, sizeof(silence));
             const size_t n = static_cast<size_t>(lag * 32);
             dump_asr_audio(rec_tail.data() + rec_tail.size() - n, n);
@@ -1425,7 +1444,8 @@ int main(int argc, char** argv) {
           }
           rec_tail.clear();
           // 已按音频边界切段时只需等待一次持续人声确认；否则沿用保守保护时间。
-          wake_resume_ns = NowNs() + (aligned ? 240000000LL : 480000000LL);
+          wake_rec_ms = aligned ? 0 : -1;
+          wake_resume_ns = NowNs() + 480000000LL;
           if (!quiet) std::fprintf(stderr, "[ASR] wake cut: REC-end=%lld ms, retained=%lld ms\n",
                                   (long long)lag, (long long)(aligned ? lag : 0));
         }
