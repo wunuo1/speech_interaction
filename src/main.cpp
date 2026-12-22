@@ -1381,7 +1381,11 @@ int main(int argc, char** argv) {
       case ET::kVadMid:
         if (vad_endpoint && ev.text != "pause") {
           std::lock_guard<std::mutex> lk(vad_start_mu);
-          const bool confirmed = wake_rec_ms >= 0 ? wake_rec_ms >= 160 : NowNs() >= wake_resume_ns;
+          // 只用持续人声确认同段连说。REC 领先 VAD 收尾，过早启动会把下一句的
+          // 开头划给旧 FINISH。新 BOS 不等此窗口，直接从保留的 REC 起句。
+          constexpr int kWakeContinuationMs = 560;
+          const bool confirmed = wake_rec_ms >= 0 ? wake_rec_ms >= kWakeContinuationMs
+                                                  : NowNs() >= wake_resume_ns;
           if (vad_resume_after_mute && confirmed && vad_input_open.load() && NowNs() >= asr_mute_until_ns.load() &&
               !cmd_hold.load() && !dialogue.Busy() && !dialogue.Speaking() &&
               (!store.Get().wake_gate || NowNs() < wake_until_ns.load())) {
@@ -1434,20 +1438,22 @@ int main(int argc, char** argv) {
               !cmd_hold.load() && (thinking_only || !gated(true)) && NowNs() >= asr_mute_until_ns.load() &&
               NowNs() - last_engine_audio_ns.load() < 320000000LL && lag >= 80 && lag <= 320 &&
               rec_tail.size() >= static_cast<size_t>(lag * 32);
+          size_t n = 0;
           if (aligned) {
-            // 只补静音作为解码器左上下文；不向前跨过唤醒结束点取真实声音。
+            // 4mic: VTN end_ms 比 REC 中紧接的音节起点可晚约一帧回调。
+            // 在等待 MID 确认期间保留边界上下文；旧 FINISH 先到则裁去此边界。
             static const uint8_t silence[200 * 32] = {};
             asr.FeedAudio(silence, sizeof(silence));
-            const size_t n = static_cast<size_t>(lag * 32);
+            n = std::min(rec_tail.size(), static_cast<size_t>((lag + 60) * 32));
             dump_asr_audio(rec_tail.data() + rec_tail.size() - n, n);
             asr.FeedAudio(rec_tail.data() + rec_tail.size() - n, n);
           }
           rec_tail.clear();
           // 已按音频边界切段时只需等待一次持续人声确认；否则沿用保守保护时间。
-          wake_rec_ms = aligned ? 0 : -1;
+          wake_rec_ms = aligned ? static_cast<int>(lag) : -1;
           wake_resume_ns = NowNs() + 480000000LL;
           if (!quiet) std::fprintf(stderr, "[ASR] wake cut: REC-end=%lld ms, retained=%lld ms\n",
-                                  (long long)lag, (long long)(aligned ? lag : 0));
+                                  (long long)lag, (long long)(n / 32));
         }
         const std::string kw = pretty_keyword(ev.text);
         web.PublishKeyword("wake", kw);

@@ -32,7 +32,12 @@ namespace {
 
 constexpr int kFrameSamples = 320;  ///< 20ms @ 16k
 constexpr int kFrameMs = 20;
-constexpr size_t kMaxQueueItems = 100;  ///< ~2s 音频；超了丢最老的（保时延，不保完整）
+// 预录、取消旧句的 finish/reset 和当前语句可同时排队。不要在常见的
+// 2~3 秒短问句内就挤掉开头；保持有界（6 秒 PCM 约 192 KiB）。
+constexpr size_t kMaxQueueItems = 6000 / kFrameMs;
+constexpr int kWakeWindowMs = 2800;  // 允许唤醒后短暂停顿再说
+constexpr int kWakeJoinMs = 1120;    // 同一段 MID：静音上下文、切点、接续确认及回调余量
+constexpr int kWakeBosMs = 640;      // 独立 BOS：弥补 VAD 相对 REC 的延迟
 // 引擎单帧写入比实时慢（实测约 24~26ms 处理 20ms 音频），音频喂得快时会越积越多，
 // 积压会直接加在“说完→出整句”的时延上，所以这里必须有个硬上限。
 
@@ -303,7 +308,9 @@ void AsrEngine::ProcessFrame(const int16_t* frame, size_t count) {
   // 事件模式不依赖 REC 的能量或底噪，不再做第二次开口判断。
   if (vad_endpoint_.load()) {
     if (vad_state_ == VadState::kIdle) {
-      const int frames = std::max(wake_preroll_ms_ > 0 ? 1000 : 0, cfg_.preroll_ms) / kFrameMs;
+      const int keep_ms = wake_preroll_ms_ > kWakeWindowMs - kWakeJoinMs ? kWakeJoinMs
+                          : wake_preroll_ms_ > 0 ? kWakeBosMs : 0;
+      const int frames = std::max(keep_ms, cfg_.preroll_ms) / kFrameMs;
       if (wake_preroll_ms_ > 0) wake_preroll_ms_ -= kFrameMs;
       if (frames) {
         preroll_.emplace_back(frame, frame + count);
@@ -473,7 +480,16 @@ void AsrEngine::OnVadEnd() {
   std::lock_guard<std::mutex> lock(feed_mutex_);
   // 唤醒词的迟到 FINISH 不应清掉切段后已经到达的问题句首。
   // 空闲时保留有限预录；真实 BOS 或等待期满后回到普通预录。
-  if (!vad_endpoint_.load() || vad_state_ != VadState::kSpeech) return;
+  if (!vad_endpoint_.load()) return;
+  if (vad_state_ != VadState::kSpeech) {
+    // 唤醒段先收口：REC 已领先 VAD，尾部可能含下一句开头，不能清空。
+    // 只留接近 FINISH 的 320ms，避免唤醒词边界进入第二次 BOS。
+    if (wake_preroll_ms_ > 0) {
+      while (preroll_.size() > 320u / kFrameMs) preroll_.pop_front();
+      wake_preroll_ms_ = std::min(wake_preroll_ms_, kWakeWindowMs - kWakeJoinMs);
+    }
+    return;
+  }
   // 不让不足 20ms 的尾帧混入下一句。
   if (!pending_.empty()) {
     PushAudio(pending_.data(), pending_.size());
@@ -529,7 +545,7 @@ void AsrEngine::CancelForWake() {
   // 只投递 Abort；SDK finish/reset 仍由 worker 顺序执行。
   ResetAll();
   std::lock_guard<std::mutex> feed(feed_mutex_);
-  wake_preroll_ms_ = vad_endpoint_.load() ? 1000 : 0;
+  wake_preroll_ms_ = vad_endpoint_.load() ? kWakeWindowMs : 0;
 }
 
 void AsrEngine::ResetAll() {
