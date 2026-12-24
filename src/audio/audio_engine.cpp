@@ -729,11 +729,41 @@ bool Engine::SetRecognitionBeam(int beam) {
       R"({"params":{"beam":%d}})", beam);
   const auto rc = proc_interact_(reinterpret_cast<vtn_handle>(vtn_ctx_.vtn_handle), &interact_info);
   if (rc != VTN_STATUS_SUCCESS) {
-    SA_LOGW("4mic SET_BEAM(%d) failed: %d", beam, static_cast<int>(rc));
+    SA_LOGW("%s SET_BEAM(%d) failed: %d", cfg_.mic_type.c_str(), beam, static_cast<int>(rc));
     return false;
   }
-  SA_LOGI("4mic SET_BEAM(%d): %s", beam, beam < 0 ? "release" : "continuous REC + VAD");
+  SA_LOGI("%s SET_BEAM(%d): %s", cfg_.mic_type.c_str(), beam, beam < 0 ? "release" : "continuous REC + VAD");
   return true;
+}
+
+// X5 6mic 环阵：三对对径麦的到达时差投票。只为 VTN 选方向，不把 raw
+// 送入识别器。35 mm 半径、16 kHz 时对径最大时差约 3.3 个采样点。
+static int RingDirection(const int16_t* pcm, int frames) {
+  if (frames < 64) return -1;
+  constexpr int lag[] = {3, 2, -2, -3};  // 0/60/120/180 度，其余两档对称
+  double score[6] = {};
+  for (int mic = 0; mic < 3; ++mic) {
+    for (int k = 0; k < 4; ++k) {
+      double xx = 0, yy = 0, xy = 0;
+      for (int i = 4; i < frames - 3; ++i) {
+        const int a = 8 * i + mic, b = 8 * (i + lag[k]) + mic + 3;
+        // 一阶差分抑制直流、低频风噪；归一化相关消除增益差。
+        const double x = pcm[a] - pcm[a - 8], y = pcm[b] - pcm[b - 8];
+        xx += x*x; yy += y*y; xy += x*y;
+      }
+      constexpr double kMinDiffRms = 80;  // PCM16，弱信号不抢方向
+      if (std::min(xx, yy) < kMinDiffRms * kMinDiffRms * frames) continue;
+      const double corr = xy / std::sqrt(xx * yy);
+      score[(mic + k) % 6] += corr;
+      if (k == 1 || k == 2) score[(mic + 6 - k) % 6] += corr;
+    }
+  }
+  int best = 0;
+  for (int b = 1; b < 6; ++b) if (score[b] > score[best]) best = b;
+  // 交界处相邻两束近似等分时始终按同一环向取整，避免来回跳变。
+  const int next = (best + 1) % 6;
+  if (score[next] + 0.08 >= score[best]) best = next;
+  return score[best] > 1.65 ? best : -1;  // 至少两对麦支持
 }
 
 void Engine::CaptureLoop() {
@@ -760,6 +790,7 @@ void Engine::CaptureLoop() {
 
   MicProbe probe(is_4mic ? 4 : 6);
   bool beam_set = false, previous_request = false;
+  int ring_beam = -1, hold_frames = 0;
   int64_t retry_at = 0;
   while (running_.load()) {
     if (is_4mic) {
@@ -788,6 +819,24 @@ void Engine::CaptureLoop() {
       continue;
     }
     const auto* pcm = reinterpret_cast<const int16_t*>(buffer.data());
+    if (!is_4mic) {
+      // 在交给前端前选择本句波束；已起句、播报和唤醒接续期间不追踪。
+      hold_frames = std::max(0, hold_frames - ret);
+      if (restore_continuous_beam_.exchange(false)) {
+        ring_beam = -1;  // 真唤醒后 SDK 自己选束，旧缓存不再有效
+        hold_frames = 16000;
+      }
+      if (!continuous_output_.load()) {
+        if (ring_beam >= 0) SetRecognitionBeam(-1);
+        ring_beam = -1;
+      } else if (!hold_frames && !pause_ring_.load() && !vad_segment_open_.load()) {
+        const int beam = RingDirection(pcm, ret);
+        if (beam >= 0 && beam != ring_beam) {
+          if (SetRecognitionBeam(beam)) ring_beam = beam;
+          hold_frames = 8000;  // 最多每 500 ms 一次，包括失败重试
+        }
+      }
+    }
     probe.Observe(pcm, ret);
     FeedRawToVad(pcm, ret);
     if (is_4mic) {

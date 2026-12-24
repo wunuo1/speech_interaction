@@ -782,13 +782,18 @@ int main(int argc, char** argv) {
   static constexpr int64_t kListenGuardNs = 800000000LL;
   // 仅当前帧来自连续 REC 或 AEC0 时缩短保护；断流回退 raw 后仍执行 800 ms。
   static constexpr int64_t kAecGuardNs = 160000000LL;
+  const bool track_ring = mic_type == "6mic" && vad_endpoint &&
+                          (asr_source == "engine" || asr_source == "auto");
+  // 只在明确禁用扬声器的六麦 REC 路径跳过播报残响等待。
+  // 否则紧接无声回复的下一句会被当成回声，直到用户停止说话才开闸。
+  const bool silent_ring = track_ring && no_tts;
   auto gated = [&](bool aec_frame) -> bool {
     const int64_t now = NowNs();
     if (dialogue.Busy() || dialogue.Speaking()) {
       last_busy_ns.store(now);
       return true;    /* 打断只靠唤醒词：朗读/思考期间不喂 ASR，避免回声被识别 */
     }
-    return now - last_busy_ns.load() < (aec_frame ? kAecGuardNs : kListenGuardNs);
+    return !silent_ring && now - last_busy_ns.load() < (aec_frame ? kAecGuardNs : kListenGuardNs);
   };
 
   // ---------------- ASR ----------------
@@ -1578,6 +1583,10 @@ int main(int argc, char** argv) {
 
   const bool enable_dual = mic_type == "4mic" && asr_source != "raw";
   auto update_dual = [&]() {
+    if (use_asr && track_ring) {
+      engine.SetContinuousOutput(!store.Get().wake_gate);
+      engine.PauseRingTracking(dialogue.Busy() || dialogue.Speaking() || cmd_hold.load());
+    }
     if (enable_dual) engine.SetContinuousOutput(!store.Get().wake_gate);
   };
   update_dual();
@@ -1793,8 +1802,8 @@ int main(int argc, char** argv) {
           raw_hot_frames.store(0);
           const bool aec_live = NowNs() - last_aec_audio_ns.load() < 300000000LL ||
               (enable_dual && !store.Get().wake_gate && NowNs() - last_engine_audio_ns.load() < 300000000LL);
-          asr_mute_until_ns.store(NowNs() + (aec_live ? kAecGuardNs : 300000000LL));
-          wait_next_utterance.store(true);                       // 非 AEC 流仍等安静
+          if (!silent_ring) asr_mute_until_ns.store(NowNs() + (aec_live ? kAecGuardNs : 300000000LL));
+          wait_next_utterance.store(!silent_ring);                       // 非 AEC 流仍等安静
           wait_since_ns.store(NowNs());
           if (!quiet) {
             std::printf("[%s] RESET 回复结束：清空语音/识别缓存，等下一句\n",

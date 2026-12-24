@@ -3,6 +3,10 @@ import http.server, json, os, shutil, signal, socket, subprocess as sp, tempfile
 from pathlib import Path
 from urllib.request import urlopen
 import numpy as np
+import sys
+
+# python3 tests/name.py --ring：不先唤醒，在不同方向直接提问。
+RING = '--ring' in sys.argv
 
 ROOT = Path(__file__).resolve().parents[1]
 class Reply(http.server.BaseHTTPRequestHandler):
@@ -10,7 +14,7 @@ class Reply(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         self.rfile.read(int(self.headers['Content-Length']))
         Reply.calls += 1
-        if Reply.calls==1:
+        if not RING and Reply.calls==1:
             time.sleep(10) # 第一轮无声思考期间，第二次连说打断
         try:
             self.send_response(200); self.send_header('Content-Type','text/event-stream'); self.end_headers()
@@ -42,18 +46,35 @@ pcm.sim { type file slave.pcm "null" file "/dev/null" infile "%s" format "raw" }
         with wave.open(str(f)) as w:
             assert (w.getnchannels(),w.getframerate(),w.getsampwidth())==(1,16000,2)
             return np.frombuffer(w.readframes(w.getnframes()),'<i2')
-    wake=synth('土豆土豆'); linked=synth('土豆土豆你叫什么名字'); ask=synth('你叫什么名字')
-    z=lambda sec:np.zeros(int(16000*sec))
-    x=np.concatenate([z(3),wake,z(5),linked,z(8),linked,z(11),linked,z(11),wake,z(1.4),ask,z(12)])
-    y=np.zeros((len(x),8),dtype='<i2')
-    y[:,:4]=np.clip(x[:,None]*.6+np.random.default_rng(33).normal(0,10,(len(x),4)),-32768,32767)
-    audio=y.tobytes()
+    if RING:
+        phrase = '给我推荐一本科幻小说'
+        question = synth(phrase).astype(float)
+        t = np.arange(len(question))
+        chunks = [np.zeros((3*16000,8),dtype='<i2')]
+        rng = np.random.default_rng(20261222)
+        angles = (0,120,240,60,180,300)
+        for angle in angles:
+            # 35 mm 半径，六路按声程差延时，两个回采通道保持静音。
+            chunk = np.zeros((len(t)+5*16000,8),dtype='<i2')
+            for ch in range(6):
+                delay = 16000*.035/343*np.cos(np.deg2rad(angle-60*ch))
+                chunk[:len(t),ch] = np.interp(t+delay,t,question)*.28
+            chunk[:,:6] += rng.normal(0,10,(len(chunk),6)).astype('<i2')
+            chunks.append(chunk)
+        audio = np.concatenate(chunks).tobytes()
+    else:
+        wake=synth('土豆土豆'); linked=synth('土豆土豆你叫什么名字'); ask=synth('你叫什么名字')
+        z=lambda sec:np.zeros(int(16000*sec))
+        x=np.concatenate([z(3),wake,z(5),linked,z(8),linked,z(11),linked,z(11),wake,z(1.4),ask,z(12)])
+        y=np.zeros((len(x),8),dtype='<i2')
+        y[:,:4]=np.clip(x[:,None]*.6+np.random.default_rng(33).normal(0,10,(len(x),4)),-32768,32767)
+        audio=y.tobytes()
     with socket.socket() as s:
         s.bind(('127.0.0.1',0)); port=s.getsockname()[1]
     url=f'http://127.0.0.1:{port}'
     def state(): return json.load(urlopen(url+'/api/state',timeout=2))
     fd=os.open(fifo,os.O_RDWR|os.O_NONBLOCK)
-    p=sp.Popen(['stdbuf','-oL','-eL','bash','scripts/run.sh','--mic','sim','--mic-type','4mic','--asr-source','engine','--vad-endpoint','--wake-word','tdtd','--asr-silence','250','--wake-gate','0','--no-tts','--web-addr','127.0.0.1','--web-port',str(port),'--duration','145'],cwd=tmp,env=env,stdout=log,stderr=log)
+    p=sp.Popen(['stdbuf','-oL','-eL','bash','scripts/run.sh','--mic','sim','--mic-type','6mic' if RING else '4mic','--asr-source','engine','--vad-endpoint','--wake-word','tdtd','--asr-silence','250','--wake-gate','0','--no-tts','--web-addr','127.0.0.1','--web-port',str(port),'--duration','145'],cwd=tmp,env=env,stdout=log,stderr=log)
     try:
         ready=False; start=time.monotonic(); off=0
         while time.monotonic()-start<135 and off<len(audio) and p.poll() is None:
@@ -72,7 +93,11 @@ pcm.sim { type file slave.pcm "null" file "/dev/null" infile "%s" format "raw" }
         d=state(); users=[e['text'] for e in d['conversation'] if e['role']=='user']
         hits=(tmp/'test.log').read_text(errors='replace').count('WAKE  土豆土豆')
         print([l for l in (tmp/'test.log').read_text(errors='replace').splitlines() if 'wake cut:' in l or 'BARGE ' in l or 'DROP  ' in l]);print('WAKE',hits,'USER',users,'MOCK',Reply.calls,'replies',d['stats']['replies'])
-        assert hits==5 and users==['你叫什么名字']*4 and Reply.calls==4 and d['stats']['replies']==3
+        if RING:
+            assert hits == 0 and users == [phrase]*len(angles)
+            assert Reply.calls == d['stats']['replies'] == len(angles)
+        else:
+            assert hits==5 and users==['你叫什么名字']*4 and Reply.calls==4 and d['stats']['replies']==3
     finally:
         p.send_signal(signal.SIGINT); os.close(fd)
         try:p.wait(9)
@@ -87,6 +112,6 @@ if __name__=='__main__':
         except Exception:
             log=Path(work)/'test.log'
             if log.exists():
-                print('\n'.join(s for s in log.read_text(errors='replace').splitlines() if any(x in s for x in ['WAKE  ','USER  ','[ASR]','ERROR ','失败','[exit]','vad begin','vad speech finish']))[-2600:])
+                print('\n'.join(s for s in log.read_text(errors='replace').splitlines() if any(x in s for x in ['RESET ','SET_BEAM','WAKE  ','USER  ','[ASR]','ERROR ','失败','[exit]','vad begin','vad speech finish']))[-2600:])
             raise
         finally: server.shutdown()

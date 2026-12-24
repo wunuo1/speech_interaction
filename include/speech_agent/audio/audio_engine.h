@@ -165,7 +165,8 @@ class Engine {
 
   /// 切换唤醒模式：一句话结束后切回 "main"，让 VTN 重新上报唤醒事件（声源角度）
   void SwitchWakeMode(const std::string& mode);
-  // 请求在采集线程内设置/释放 4mic 波束，不在 UI、VTN 回调线程重入 SDK。
+  // 请求在采集线程内管理免唤醒波束，不在 UI、VTN 回调线程重入 SDK。
+  void PauseRingTracking(bool pause) { pause_ring_.store(pause); }
   void SetContinuousOutput(bool enable) { continuous_output_.store(enable); }
 
   /** 开机自检结果：8 路输入里有几路真的有信号（-1 = 还没测）。
@@ -203,6 +204,7 @@ class Engine {
   /** 引擎没在输出音频时（例如 4mic 唤醒前），用 ALSA 原始音频喂 VAD，
    *  这样 VAD 指示灯在唤醒前也能反映人声。 */
   bool SetRecognitionBeam(int beam);
+  std::atomic<bool> pause_ring_{false};
   std::atomic<bool> continuous_output_{false};
   std::atomic<bool> restore_continuous_beam_{false};
   std::atomic<int64_t> rec_seen_ns_{0}, vad_seen_ns_{0};
