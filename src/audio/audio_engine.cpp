@@ -766,6 +766,52 @@ static int RingDirection(const int16_t* pcm, int frames) {
   return score[best] > 1.65 ? best : -1;  // 至少两对麦支持
 }
 
+// 4mic 线阵 35 mm @ 16 kHz。用跨两/三间距的麦对估计到达时差，
+// 只用于选择 VTN 的左/中/右波束；识别与端点仍分别使用 REC、VAD。
+static int LineBeam(const int16_t* pcm, int frames) {
+  if (frames < 64) return -1;
+  double ref = 0;
+  for (int i = 0; i < frames; ++i) {
+    const double l = pcm[8*i+6], r = pcm[8*i+7];
+    ref += l*l + r*r;
+  }
+  if (ref > 2.0 * frames * 64 * 64) return -1;  // 扬声器回采活跃，不追踪播放声
+  int votes[3] = {};
+  for (int pair = 0; pair < 3; ++pair) {
+    const int left = pair == 2 ? 1 : 0, right = pair == 0 ? 2 : 3;
+    const int limit = right-left == 3 ? 5 : 3;
+    double scores[11] = {};
+    double best = 0;
+    int delay = 0;
+    for (int lag = -limit; lag <= limit; ++lag) {
+      double xx = 0, yy = 0, xy = 0;
+      for (int i = 6; i < frames-5; ++i) {
+        const int a = 8*i + left, b = 8*(i-lag) + right;
+        const double x = pcm[a] - pcm[a-8], y = pcm[b] - pcm[b-8];
+        xx += x*x; yy += y*y; xy += x*y;
+      }
+      if (std::min(xx, yy) < frames * 64.0 * 64) continue;
+      const double corr = xy / std::sqrt(xx * yy);
+      scores[lag + limit] = corr;
+      if (corr > best) { best = corr; delay = lag; }
+    }
+    if (best < 0.65) continue;
+    // 对相关峰做亚采样插值，避免 15° 和 25° 都四舍五入为 1 点。
+    double offset = delay;
+    if (std::abs(delay) < limit) {
+      const int peak = delay + limit;
+      const double a = scores[peak-1], b = scores[peak+1];
+      const double curvature = 2*best - a - b;
+      if (curvature > 1e-6) offset += 0.5 * (b-a) / curvature;
+    }
+    // 侧束与中束交界约 17°，相邻麦时差约 0.50 个采样点。
+    const double step = offset / (right-left);
+    const int beam = step > 0.50 ? 2 : step < -0.50 ? 0 : 1;
+    if (++votes[beam] >= 2) return beam;
+  }
+  return -1;
+}
+
 void Engine::CaptureLoop() {
   SA_LOGI("start to capture audio");
   if (micphone_device_ == nullptr || proc_interact_ == nullptr) {
@@ -790,6 +836,7 @@ void Engine::CaptureLoop() {
 
   MicProbe probe(is_4mic ? 4 : 6);
   bool beam_set = false, previous_request = false;
+  int line_beam = 1, line_hold = 0;
   int ring_beam = -1, hold_frames = 0;
   int64_t retry_at = 0;
   while (running_.load()) {
@@ -797,9 +844,13 @@ void Engine::CaptureLoop() {
       const bool enable = continuous_output_.load();
       const auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(
           std::chrono::steady_clock::now().time_since_epoch()).count();
-      if (enable != previous_request) retry_at = 0;
+      if (enable != previous_request) {
+        retry_at = 0;
+        line_beam = 1;
+        line_hold = 0;
+      }
       previous_request = enable;
-      // WAKEUP_DETAIL 可能切换到侧波束：REC 仍在回调，但人声被抑制。
+      // WAKEUP_DETAIL 可能改变波束。恢复最近选定的方向，不再强制回正中。
       // 只在免唤醒连续模式恢复一次，不在 SDK 回调内重入 proc_interact。
       if (restore_continuous_beam_.exchange(false) && enable) {
         beam_set = false;
@@ -808,7 +859,7 @@ void Engine::CaptureLoop() {
       const bool stalled = enable && (now - rec_seen_ns_.load() > 1000000000LL ||
                                       now - vad_seen_ns_.load() > 1000000000LL);
       if (now >= retry_at && (beam_set != enable || stalled)) {
-        if (SetRecognitionBeam(enable ? 1 : -1)) beam_set = enable;
+        if (SetRecognitionBeam(enable ? line_beam : -1)) beam_set = enable;
         retry_at = now + 3000000000LL;
       }
     }
@@ -835,6 +886,16 @@ void Engine::CaptureLoop() {
         if (beam >= 0 && beam != ring_beam) {
           if (SetRecognitionBeam(beam)) ring_beam = beam;
           hold_frames = 8000;  // 最多每 500 ms 一次，包括失败重试
+        }
+      }
+    }
+    if (is_4mic && beam_set && continuous_output_.load()) {
+      line_hold = std::max(0, line_hold - ret);
+      if (!line_hold && !vad_segment_open_.load()) {
+        const int beam = LineBeam(pcm, ret);
+        if (beam >= 0 && beam != line_beam) {
+          if (SetRecognitionBeam(beam)) line_beam = beam;
+          line_hold = 8000;  // 两次切换或失败重试至少相隔 500 ms
         }
       }
     }

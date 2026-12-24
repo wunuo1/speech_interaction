@@ -10,13 +10,17 @@ import sys
 SWITCH = '--ring-switch' in sys.argv
 RING = SWITCH or '--ring' in sys.argv
 
+# --line：四麦免唤醒，侧向、正面和换向；应当完全不触发唤醒词。
+LINE = '--line' in sys.argv
+assert not (RING and LINE)
+
 ROOT = Path(__file__).resolve().parents[1]
 class Reply(http.server.BaseHTTPRequestHandler):
     calls = 0
     def do_POST(self):
         self.rfile.read(int(self.headers['Content-Length']))
         Reply.calls += 1
-        if not RING and Reply.calls==1:
+        if not (RING or LINE) and Reply.calls==1:
             time.sleep(10) # 第一轮无声思考期间，第二次连说打断
         try:
             self.send_response(200); self.send_header('Content-Type','text/event-stream'); self.end_headers()
@@ -48,14 +52,25 @@ pcm.sim { type file slave.pcm "null" file "/dev/null" infile "%s" format "raw" }
         with wave.open(str(f)) as w:
             assert (w.getnchannels(),w.getframerate(),w.getsampwidth())==(1,16000,2)
             return np.frombuffer(w.readframes(w.getnframes()),'<i2')
-    if RING:
+    if RING or LINE:
         phrase = '给我推荐一本科幻小说'
         question = synth(phrase).astype(float)
         t = np.arange(len(question))
         chunks = [np.zeros((3*16000,8),dtype='<i2')]
         rng = np.random.default_rng(20261222)
         angles = (0,) if SWITCH else (0,120,240,60,180,300)
+        if LINE:
+            angles = (60,-60,0,30,-30,80,-80,0)
         for angle in angles:
+            if LINE:
+                # 线阵间距 35 mm。留出上一轮模拟回复结束时间，避免测试打断路径。
+                chunk = np.zeros((len(t)+8*16000,8),dtype='<i2')
+                for ch in range(4):
+                    delay = 16000*.035/343*(ch-1.5)*np.sin(np.deg2rad(angle))
+                    chunk[:len(t),ch] = np.interp(t+delay,t,question)*.18
+                chunk[:,:4] += rng.normal(0,35,(len(chunk),4)).astype('<i2')
+                chunks.append(chunk)
+                continue
             # 35 mm 半径，六路按声程差延时，两个回采通道保持静音。
             chunk = np.zeros((len(t)+5*16000,8),dtype='<i2')
             for ch in range(6):
@@ -120,7 +135,11 @@ pcm.sim { type file slave.pcm "null" file "/dev/null" infile "%s" format "raw" }
         d=state(); users=[e['text'] for e in d['conversation'] if e['role']=='user']
         hits=(tmp/'test.log').read_text(errors='replace').count('WAKE  土豆土豆')
         print([l for l in (tmp/'test.log').read_text(errors='replace').splitlines() if 'wake cut:' in l or 'BARGE ' in l or 'DROP  ' in l]);print('WAKE',hits,'USER',users,'MOCK',Reply.calls,'replies',d['stats']['replies'])
-        if RING:
+        if LINE:
+            text = (tmp/'test.log').read_text(errors='replace')
+            assert all('4mic SET_BEAM(%d)' % b in text for b in (0,1,2))
+            assert d['stats']['asr_source'] == 'engine' and not d['stats']['errors']
+        if RING or LINE:
             assert hits == 0 and users == [phrase]*len(angles)
             assert Reply.calls == d['stats']['replies'] == len(angles)
         else:
