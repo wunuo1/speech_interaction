@@ -827,7 +827,8 @@ void Engine::CaptureLoop() {
         hold_frames = 16000;
       }
       if (!continuous_output_.load()) {
-        if (ring_beam >= 0) SetRecognitionBeam(-1);
+        // circle6mic 的 SET_BEAM(-1) 会让下一帧 CAE 输出 6 而非 8 路，
+        // 导致 SDK 断言。只停追踪、清缓存，下一次真唤醒由 SDK 接管选束。
         ring_beam = -1;
       } else if (!hold_frames && !pause_ring_.load() && !vad_segment_open_.load()) {
         const int beam = RingDirection(pcm, ret);

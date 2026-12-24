@@ -6,7 +6,9 @@ import numpy as np
 import sys
 
 # python3 tests/name.py --ring：不先唤醒，在不同方向直接提问。
-RING = '--ring' in sys.argv
+# --ring-switch：一轮提问后开关门控并持续喂帧，捕获六麦 CAE 输出通道断言。
+SWITCH = '--ring-switch' in sys.argv
+RING = SWITCH or '--ring' in sys.argv
 
 ROOT = Path(__file__).resolve().parents[1]
 class Reply(http.server.BaseHTTPRequestHandler):
@@ -52,7 +54,7 @@ pcm.sim { type file slave.pcm "null" file "/dev/null" infile "%s" format "raw" }
         t = np.arange(len(question))
         chunks = [np.zeros((3*16000,8),dtype='<i2')]
         rng = np.random.default_rng(20261222)
-        angles = (0,120,240,60,180,300)
+        angles = (0,) if SWITCH else (0,120,240,60,180,300)
         for angle in angles:
             # 35 mm 半径，六路按声程差延时，两个回采通道保持静音。
             chunk = np.zeros((len(t)+5*16000,8),dtype='<i2')
@@ -86,6 +88,31 @@ pcm.sim { type file slave.pcm "null" file "/dev/null" infile "%s" format "raw" }
             if ready: off+=n
             time.sleep(n/256000)
         assert ready and off==len(audio)
+        if SWITCH:
+            # 先确保已选束，再模拟网页开关。旧版在 POST 成功后的下一帧才崩溃。
+            from urllib.request import Request
+            assert '6mic SET_BEAM(' in (tmp/'test.log').read_text(errors='replace')
+            for enabled in (True, False):
+                before = state()['stats']['asr_engine_bytes']
+                req = Request(url+'/api/settings', json.dumps({'wake_gate': enabled}).encode(),
+                              {'Content-Type': 'application/json'})
+                with urlopen(req, timeout=3) as response:
+                    assert response.status == 200
+                deadline = time.monotonic()+4
+                sent = 0
+                while sent < 256000 and time.monotonic() < deadline and p.poll() is None:
+                    try:
+                        n = os.write(fd, bytes(8192))
+                    except BlockingIOError:
+                        time.sleep(.01)
+                        continue
+                    sent += n
+                    time.sleep(n/256000)
+                assert sent >= 256000 and p.poll() is None
+                after = state()
+                assert after['settings']['wake_gate'] == enabled
+                assert after['stats']['asr_engine_bytes'] > before
+            assert '6mic SET_BEAM(-1)' not in (tmp/'test.log').read_text(errors='replace')
         assert urlopen(url+'/healthz',timeout=2).read().strip()==b'ok'
         with urlopen(url+'/api/events',timeout=3) as r:
             hello=next(json.loads(line[6:]) for line in r if line.startswith(b'data: '))
